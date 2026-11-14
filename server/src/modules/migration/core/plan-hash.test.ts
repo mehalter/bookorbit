@@ -3,6 +3,28 @@ import { describe, expect, it } from 'vitest';
 import { buildPlanHash, buildSourceSnapshotHash } from './plan-hash';
 
 describe('buildPlanHash', () => {
+  it('includes the effective migration scope in plan hashing', () => {
+    const shared = {
+      sourceSnapshotHash: 'snapshot-hash',
+      profileHash: 'profile-hash',
+      plan: {
+        snapshot: { counts: { books: 1 } },
+        matchedBooks: [{ sourceBookId: 's1', targetBookId: 10, strategy: 'isbn' }],
+      },
+    };
+
+    const metadataDisabled = buildPlanHash({
+      ...shared,
+      plan: { ...shared.plan, scope: { metadata: false } },
+    });
+    const metadataEnabled = buildPlanHash({
+      ...shared,
+      plan: { ...shared.plan, scope: { metadata: true } },
+    });
+
+    expect(metadataDisabled).not.toBe(metadataEnabled);
+  });
+
   it('ignores volatile generatedAt fields in plan hashing', () => {
     const sourceSnapshotHash = 'snapshot-hash';
     const profileHash = 'profile-hash';

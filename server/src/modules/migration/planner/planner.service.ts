@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import type { MigrationProfile, MigrationSource } from '../../../db/schema';
 import { SourceAdapterRegistry } from '../adapters/source-adapter.registry';
-import type { SourceExportData } from '../adapters/source-adapter.types';
+import type { SourceExportData, SourceExportDomains } from '../adapters/source-adapter.types';
 import { parseConnectionConfig } from '../core/connection-config';
 import { asRecord, asString, asNumber } from '../core/coerce';
 import { MatchingService } from './matching.service';
@@ -18,6 +18,20 @@ import type {
 } from './planner.types';
 
 const MATCHING_PRIORITY = ['isbn', 'asin', 'file_hash', 'path_mapping', 'title_author'] as const;
+const SCOPABLE_DOMAINS: readonly (keyof SourceExportDomains)[] = [
+  'metadata',
+  'authors',
+  'narrators',
+  'genres',
+  'tags',
+  'userBookStatuses',
+  'readingProgress',
+  'readingSessions',
+  'bookmarks',
+  'annotations',
+  'shelves',
+  'covers',
+];
 
 @Injectable()
 export class MigrationPlannerService {
@@ -32,12 +46,11 @@ export class MigrationPlannerService {
 
     const connectionConfig = parseConnectionConfig(source.type, source.connectionConfig);
     const snapshot = await adapter.snapshot(connectionConfig);
-    const sourceData = await adapter.exportData(connectionConfig);
 
     const userMappings = parseUserMappings(profile.userMappings);
     const pathMappings = parsePathMappings(profile.pathMappings);
-
     const scope = { ...asRecord(profile.scope), ...(scopeOverride ?? {}) };
+    const sourceData = applyImportScope(await adapter.exportData(connectionConfig), scope);
 
     const { matches, unresolved } = await this.matchingService.matchBooks(sourceData.books, pathMappings);
     const sourceBooksById = new Map(sourceData.books.map((book) => [book.sourceBookId, book]));
@@ -75,6 +88,29 @@ export class MigrationPlannerService {
       },
     };
   }
+}
+
+function applyImportScope(sourceData: SourceExportData, scope: Record<string, unknown>): SourceExportData {
+  const availableDomains: SourceExportDomains = {
+    metadata: sourceData.availableDomains?.metadata ?? true,
+    authors: sourceData.availableDomains?.authors ?? true,
+    narrators: sourceData.availableDomains?.narrators ?? true,
+    genres: sourceData.availableDomains?.genres ?? true,
+    tags: sourceData.availableDomains?.tags ?? true,
+    userBookStatuses: sourceData.availableDomains?.userBookStatuses ?? true,
+    readingProgress: sourceData.availableDomains?.readingProgress ?? true,
+    readingSessions: sourceData.availableDomains?.readingSessions ?? true,
+    bookmarks: sourceData.availableDomains?.bookmarks ?? true,
+    annotations: sourceData.availableDomains?.annotations ?? true,
+    shelves: sourceData.availableDomains?.shelves ?? true,
+    covers: sourceData.availableDomains?.covers ?? true,
+  };
+
+  for (const domain of SCOPABLE_DOMAINS) {
+    if (scope[domain] === false) availableDomains[domain] = false;
+  }
+
+  return { ...sourceData, availableDomains };
 }
 
 function splitDuplicateMatches(
@@ -178,30 +214,44 @@ export function buildUserPreview(sourceData: SourceExportData, mappedUsers: Map<
     countsBySourceUser.set(sourceUserId, current);
   };
 
-  for (const row of sourceData.userBookStatuses) {
-    if (mappedUsers.has(row.sourceUserId) && matchedBookIds.has(row.sourceBookId)) increment(row.sourceUserId, 'statuses');
+  const isDomainAvailable = (domain: keyof SourceExportDomains) => sourceData.availableDomains?.[domain] ?? true;
+
+  if (isDomainAvailable('userBookStatuses')) {
+    for (const row of sourceData.userBookStatuses) {
+      if (mappedUsers.has(row.sourceUserId) && matchedBookIds.has(row.sourceBookId)) increment(row.sourceUserId, 'statuses');
+    }
   }
-  for (const row of sourceData.userFileProgress) {
-    if (mappedUsers.has(row.sourceUserId) && matchedBookIds.has(row.sourceBookId)) increment(row.sourceUserId, 'fileProgress');
+  if (isDomainAvailable('readingProgress')) {
+    for (const row of sourceData.userFileProgress) {
+      if (mappedUsers.has(row.sourceUserId) && matchedBookIds.has(row.sourceBookId)) increment(row.sourceUserId, 'fileProgress');
+    }
   }
-  for (const row of sourceData.readingSessions ?? []) {
-    if (mappedUsers.has(row.sourceUserId) && matchedBookIds.has(row.sourceBookId)) increment(row.sourceUserId, 'readingSessions');
+  if (isDomainAvailable('readingSessions')) {
+    for (const row of sourceData.readingSessions ?? []) {
+      if (mappedUsers.has(row.sourceUserId) && matchedBookIds.has(row.sourceBookId)) increment(row.sourceUserId, 'readingSessions');
+    }
   }
-  for (const row of sourceData.bookmarks) {
-    if (mappedUsers.has(row.sourceUserId) && matchedBookIds.has(row.sourceBookId)) increment(row.sourceUserId, 'bookmarks');
+  if (isDomainAvailable('bookmarks')) {
+    for (const row of sourceData.bookmarks) {
+      if (mappedUsers.has(row.sourceUserId) && matchedBookIds.has(row.sourceBookId)) increment(row.sourceUserId, 'bookmarks');
+    }
   }
-  for (const row of sourceData.annotations) {
-    if (mappedUsers.has(row.sourceUserId) && matchedBookIds.has(row.sourceBookId)) increment(row.sourceUserId, 'annotations');
+  if (isDomainAvailable('annotations')) {
+    for (const row of sourceData.annotations) {
+      if (mappedUsers.has(row.sourceUserId) && matchedBookIds.has(row.sourceBookId)) increment(row.sourceUserId, 'annotations');
+    }
   }
 
   const shelfById = new Map(sourceData.shelves.map((row) => [row.sourceShelfId, row]));
-  for (const row of sourceData.shelfBooks) {
-    if (!matchedBookIds.has(row.sourceBookId)) continue;
-    const shelf = shelfById.get(row.sourceShelfId);
-    const sourceUserId = row.sourceUserId || shelf?.sourceUserId;
-    if (!sourceUserId) continue;
-    if (!mappedUsers.has(sourceUserId)) continue;
-    increment(sourceUserId, 'shelves');
+  if (isDomainAvailable('shelves')) {
+    for (const row of sourceData.shelfBooks) {
+      if (!matchedBookIds.has(row.sourceBookId)) continue;
+      const shelf = shelfById.get(row.sourceShelfId);
+      const sourceUserId = row.sourceUserId || shelf?.sourceUserId;
+      if (!sourceUserId) continue;
+      if (!mappedUsers.has(sourceUserId)) continue;
+      increment(sourceUserId, 'shelves');
+    }
   }
 
   return [...mappedUsers.entries()].map(([sourceUserId, targetUserId]) => {

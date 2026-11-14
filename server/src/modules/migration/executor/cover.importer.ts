@@ -29,7 +29,8 @@ export class CoverImporter {
     const counters = emptyCounters();
     const matches = planned.execution.matchedBooks;
 
-    if (!sourceMediaRootPath) {
+    const coversAvailable = planned.execution.sourceData?.availableDomains?.covers ?? true;
+    if (!coversAvailable || !sourceMediaRootPath) {
       counters.processed = matches.length;
       counters.skipped = matches.length;
       await this.repo.setRunMetric(runId, 'book_covers', 'book_covers', counters);

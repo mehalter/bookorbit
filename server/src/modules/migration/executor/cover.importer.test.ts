@@ -56,6 +56,35 @@ describe('CoverImporter', () => {
     );
   });
 
+  it('skips cover work when the source domain is disabled', async () => {
+    const { importer, repo } = makeImporter();
+    const processSingleMatch = vi.spyOn(importer as any, 'processSingleMatch');
+
+    await importer.import(
+      41,
+      {
+        execution: {
+          matchedBooks: [
+            { sourceBookId: 'source-1', targetBookId: 901 },
+            { sourceBookId: 'source-2', targetBookId: 902 },
+          ],
+          sourceData: { availableDomains: { covers: false } },
+        },
+      } as never,
+      '/app',
+      '/source-media',
+      vi.fn().mockResolvedValue(undefined),
+    );
+
+    expect(processSingleMatch).not.toHaveBeenCalled();
+    expect(repo.setRunMetric).toHaveBeenCalledWith(
+      41,
+      'book_covers',
+      'book_covers',
+      expect.objectContaining({ processed: 2, skipped: 2, imported: 0 }),
+    );
+  });
+
   it('returns failed when importing a single cover throws after reading source cover bytes', async () => {
     const { importer } = makeImporter();
     const tempRoot = await mkdtemp(join(tmpdir(), 'cover-importer-failure-'));

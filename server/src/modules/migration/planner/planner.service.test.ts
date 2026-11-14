@@ -151,6 +151,9 @@ describe('MigrationPlannerService', () => {
       { sourcePrefix: '/legacy', targetPrefix: '/new-library' },
     ]);
     expect(result.plan.scope).toEqual({ metadata: true, tags: false, readingProgress: true });
+    expect(result.execution.sourceData.availableDomains).toEqual(expect.objectContaining({ metadata: true, tags: false, readingProgress: true }));
+    expect(sourceData.availableDomains.tags).toBe(true);
+    expect(result.execution.sourceData).not.toBe(sourceData);
     expect(result.plan.matchingPriority).toEqual(['isbn', 'asin', 'file_hash', 'path_mapping', 'title_author']);
 
     expect(result.execution.matchedBooks).toEqual([{ sourceBookId: 's3', targetBookId: 101, strategy: 'title_author' }]);
@@ -190,6 +193,113 @@ describe('MigrationPlannerService', () => {
         },
       },
     ]);
+  });
+
+  it('applies false scope values without mutating source data or enabling unavailable domains', async () => {
+    const availableDomains = {
+      metadata: true,
+      authors: true,
+      narrators: true,
+      genres: true,
+      tags: true,
+      userBookStatuses: true,
+      readingProgress: true,
+      readingSessions: false,
+      bookmarks: true,
+      annotations: true,
+      shelves: true,
+      covers: true,
+    };
+    const sourceData = {
+      users: [{ sourceUserId: 'u1', username: 'user-one', name: null, email: null }],
+      books: [makeSourceBook('s1', 'Book One')],
+      userBookStatuses: [
+        { sourceUserId: 'u1', sourceBookId: 's1', status: 'reading', percentage: 42, startedAt: null, finishedAt: null, updatedAt: null },
+      ],
+      userFileProgress: [
+        { sourceUserId: 'u1', sourceBookId: 's1', percentage: 10, cfi: null, pageNumber: null, positionSeconds: 5, updatedAt: null },
+      ],
+      readingSessions: [],
+      bookmarks: [{ sourceUserId: 'u1', sourceBookId: 's1', title: null, cfi: null, positionSeconds: 12, createdAt: null }],
+      annotations: [
+        {
+          sourceUserId: 'u1',
+          sourceBookId: 's1',
+          cfi: 'epubcfi(/6/2)',
+          text: 'annotation',
+          color: null,
+          style: null,
+          note: null,
+          chapterTitle: null,
+          createdAt: null,
+          updatedAt: null,
+        },
+      ],
+      shelves: [{ sourceShelfId: 'sh-1', sourceUserId: 'u1', name: 'Favorites' }],
+      shelfBooks: [{ sourceShelfId: 'sh-1', sourceUserId: '', sourceBookId: 's1' }],
+      availableDomains,
+    };
+    const adapter = {
+      type: 'booklore',
+      validate: vi.fn(),
+      snapshot: vi.fn().mockResolvedValue({
+        generatedAt: '2026-01-01T00:00:00.000Z',
+        sourceType: 'booklore',
+        sourceVersion: '1.0.0',
+        counts: { books: 1 },
+      }),
+      exportData: vi.fn().mockResolvedValue(sourceData),
+    };
+    const adapterRegistry = { get: vi.fn().mockReturnValue(adapter) };
+    const matchingService = {
+      matchBooks: vi.fn().mockResolvedValue({
+        matches: [{ sourceBookId: 's1', targetBookId: 101, strategy: 'title_author' }],
+        unresolved: [],
+      }),
+    };
+    const service = new MigrationPlannerService(adapterRegistry as never, matchingService as never);
+
+    const result = await service.buildPlan({
+      source: {
+        type: 'booklore',
+        connectionConfig: {
+          host: 'localhost',
+          user: 'root',
+          password: '',
+          database: 'booklore',
+        },
+      } as never,
+      profile: {
+        userMappings: [{ sourceUserId: 'u1', targetUserId: 501 }],
+        pathMappings: [],
+        scope: { metadata: false, userBookStatuses: false, annotations: false, shelves: false, readingSessions: true },
+      } as never,
+      scopeOverride: { metadata: true, tags: false, narrators: 'false', genres: 0 },
+    });
+
+    expect(result.execution.sourceData.availableDomains).toEqual({
+      metadata: true,
+      authors: true,
+      narrators: true,
+      genres: true,
+      tags: false,
+      userBookStatuses: false,
+      readingProgress: true,
+      readingSessions: false,
+      bookmarks: true,
+      annotations: false,
+      shelves: false,
+      covers: true,
+    });
+    expect(sourceData.availableDomains).toEqual(availableDomains);
+    expect(result.plan.userPreview[0]?.counts).toEqual({
+      statuses: 0,
+      fileProgress: 1,
+      readingSessions: 0,
+      bookmarks: 1,
+      annotations: 0,
+      shelves: 0,
+    });
   });
 
   it('buildUserPreview counts only mapped users and matched books', () => {
